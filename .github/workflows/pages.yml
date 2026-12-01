@@ -2,9 +2,9 @@ name: Build & Deploy Macro Dashboard
 
 on:
   schedule:
-    # 산자부 '수출입 동향'은 매월 1일 발표 → 매월 1·2일 정오(KST) 빌드
-    # (1일 오전 발표 뒤, 최종 PDF가 늦게 올라와도 2일 재빌드로 반영)
-    - cron: '0 3 1,2 * *'   # 03:00 UTC = 12:00 KST, 매월 1·2일
+    # 매일 빌드 → 시총/M2 밸류는 매일 갱신.
+    # 품목별 수출은 산자부 보도자료가 매월 1일에만 새로 나오므로 자연히 월 1회만 바뀜.
+    - cron: '0 21 * * *'   # 매일 21:00 UTC = 매일 06:00 KST
   workflow_dispatch: {}      # 수동 실행 버튼
   push:
     branches: [main]         # 코드 변경 시에도 재배포
