@@ -75,6 +75,8 @@ def compute_ratio_zscore(marcap_won: pd.Series, m2_won: pd.Series) -> RatioResul
         "est_ratio": est_ratio,
         "est_cap_date": marcap_won.index[-1],
         "est_m2_date": m2_won.index[-1],
+        # 정점(확정 비율 사상최고) 대비 현재 추정치의 하락률(%) — 음수면 하락
+        "est_drawdown": (est_ratio / max(float(ratio.max()), est_ratio) - 1) * 100,
     }
     return RatioResult(ratio, mean, std, z, z_det, latest)
 

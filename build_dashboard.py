@@ -83,10 +83,10 @@ def chart_ratio(rr: I.RatioResult) -> str:
     ax.annotate(f"사상최고 {rr.latest['peak_ratio']:.1f}%\n({pk:%Y-%m})",
                 (pk, rr.latest["peak_ratio"]), textcoords="offset points",
                 xytext=(6, -2), ha="left", color=MUTED, fontsize=8)
-    # 10월 급락을 반영한 현재 추정치 (M2 이월) — 확정선과 구분해 별도 표시
+    # 최신 시총 기준 현재 추정치 (M2 이월) — 정점 대비 하락률로 표시
     est_d = rr.latest["est_cap_date"]
     ax.scatter([est_d], [rr.latest["est_ratio"]], color=AMBER, zorder=6, s=38, marker="D")
-    ax.annotate(f"급락반영 추정 {rr.latest['est_ratio']:.1f}%\n({est_d:%Y-%m})",
+    ax.annotate(f"정점 대비 {rr.latest['est_drawdown']:+.0f}%\n({est_d:%Y-%m} 추정)",
                 (est_d, rr.latest["est_ratio"]), textcoords="offset points",
                 xytext=(6, 4), ha="left", color=AMBER, fontsize=8, fontweight="bold")
     ax.set_title("① 코스피 시가총액 ÷ M2(광의통화) 비율", fontsize=12, color=INK, fontweight="bold", loc="left")
@@ -325,7 +325,8 @@ def build_html(rr, cr, mx, imgs: dict, m2_latest_date, exports: dict | None = No
     verdict = (
         f"현재 시장은 <b>{mx.quadrant}</b> 국면입니다. "
         f"밸류에이션(시총/M2)은 확정 최신 <b>{L['ratio']:.1f}%</b>({L['date']:%Y-%m}), "
-        f"10월 급락을 반영한 추정은 <b>{L['est_ratio']:.1f}%</b> — "
+        f"{L['est_cap_date']:%m}월 말 시총 기준으로는 정점({L['peak_date']:%Y-%m}) 대비 "
+        f"<b>{L['est_drawdown']:+.1f}%</b> 하락 — "
         f"장기평균({rr.mean:.1f}%) 대비 추세보정 <b>{zd_txt}</b> "
         f"(역사적 상위 {100 - L['percentile']:.0f}%)로 {L['emoji']} <b>{L['label']}</b>. "
         f"경기 선행 사이클은 <b>{CY['phase']}</b> 국면" + _cycle_tail(cr)
@@ -340,8 +341,8 @@ def build_html(rr, cr, mx, imgs: dict, m2_latest_date, exports: dict | None = No
     cards = (
         card(L["emoji"], "밸류에이션(확정)", f"{L['ratio']:.1f}%",
              f"장기평균 {rr.mean:.1f}% 대비 · {L['date']:%Y-%m}", RED if zd == zd and zd >= 1 else GREEN)
-        + card("📉", "현재 추정(급락반영)", f"{L['est_ratio']:.1f}%",
-               f"시총 {L['est_cap_date']:%Y-%m}÷M2 {L['est_m2_date']:%Y-%m}", AMBER)
+        + card("📉", "정점 대비 하락", f"{L['est_drawdown']:+.1f}%",
+               f"정점 {L['peak_date']:%Y-%m} → {L['est_cap_date']:%Y-%m} 시총 기준", AMBER)
         + card("📏", "추세보정 Z", zd_txt,
                f"{L['label']} · 원시 {L['z']:+.1f}σ", zcolor)
         + card("🔻" if CY["peak_flag"] else "➡️", "경기 사이클", CY["phase"],
