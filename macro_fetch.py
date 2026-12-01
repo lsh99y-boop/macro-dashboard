@@ -57,8 +57,31 @@ def fetch_coincident_cycle() -> pd.Series:
 
 
 def fetch_kospi_index() -> pd.Series:
-    """코스피 종합주가지수(월말 종가) 월간. ECOS 901Y014/1070000."""
-    return _ecos_monthly(C.KOSPI_STAT, C.KOSPI_ITEM).rename("코스피종합지수")
+    """코스피 종합주가지수(월말 종가) 월간. ECOS 901Y014/1070000.
+
+    월별 표는 1~2개월 시차가 있으므로, 일별 지수(802Y001/0001000)를 월말로
+    리샘플해 최신 월을 보강한다(겹치는 달은 동일 값이라 덮어써도 무방).
+    """
+    s = _ecos_monthly(C.KOSPI_STAT, C.KOSPI_ITEM)
+    try:
+        start = (dt.date.today() - dt.timedelta(days=120)).strftime("%Y%m%d")
+        end = dt.date.today().strftime("%Y%m%d")
+        url = (
+            f"https://ecos.bok.or.kr/api/StatisticSearch/{C.ECOS_KEY}"
+            f"/json/kr/1/400/{C.KOSPI_DAILY_STAT}/D/{start}/{end}/{C.KOSPI_DAILY_ITEM}"
+        )
+        block = _SESSION.get(url, timeout=30).json().get("StatisticSearch")
+        if block:
+            d = pd.Series(
+                {pd.to_datetime(r["TIME"]): float(r["DATA_VALUE"])
+                 for r in block["row"] if r.get("DATA_VALUE") not in (None, "")}
+            ).sort_index()
+            for idx, val in d.resample("ME").last().items():   # 최신 월말값 보강/추가
+                s.loc[idx] = val
+            s = s.sort_index()
+    except Exception as e:  # noqa: BLE001
+        print(f"  [코스피] 일별 최신 보강 실패 — 월별만 사용: {e}")
+    return s.rename("코스피종합지수")
 
 
 # ─────────────────────────────────────────────────────────────────
