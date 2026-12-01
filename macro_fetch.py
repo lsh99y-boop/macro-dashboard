@@ -56,6 +56,11 @@ def fetch_coincident_cycle() -> pd.Series:
     return _ecos_monthly(C.COIN_STAT, C.COIN_ITEM).rename("동행지수순환변동치")
 
 
+def fetch_kospi_index() -> pd.Series:
+    """코스피 종합주가지수(월말 종가) 월간. ECOS 901Y014/1070000."""
+    return _ecos_monthly(C.KOSPI_STAT, C.KOSPI_ITEM).rename("코스피종합지수")
+
+
 # ─────────────────────────────────────────────────────────────────
 # marcap: 코스피 월말 시가총액
 # ─────────────────────────────────────────────────────────────────

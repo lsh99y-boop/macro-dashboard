@@ -51,7 +51,7 @@ plt.rcParams["axes.unicode_minus"] = False
 
 INK = "#1a2332"; MUTED = "#5b6b7f"; GRID = "#e3e8ef"
 RED = "#e03131"; AMBER = "#f08c00"; GREEN = "#2f9e44"; BLUE = "#1971c2"
-ACCENT = "#364fc7"
+ACCENT = "#364fc7"; KOSPI_CLR = "#9775fa"
 
 
 def _b64(fig) -> str:
@@ -119,10 +119,28 @@ def _cycle_projection(s: pd.Series, H: int = 12, w: int = 5):
     return fut, last + avg, last + lo, last + hi
 
 
-def chart_cycle(cr: I.CycleResult) -> str:
+def chart_cycle(cr: I.CycleResult, kospi=None) -> str:
     fig, ax = plt.subplots(figsize=(9, 4.2))
     s = cr.series
-    ax.plot(s.index, s.values, color=GREEN, lw=1.6, zorder=5)
+    # 코스피 종합지수 오버레이(보조축) — 순환변동치선 뒤에 깔리게 zorder 낮춤
+    ax2 = None
+    if kospi is not None and len(kospi.dropna()):
+        ax2 = ax.twinx()
+        ks = kospi.loc[(kospi.index >= s.index[0]) & (kospi.index <= s.index[-1])].dropna()
+        ax2.plot(ks.index, ks.values, color=KOSPI_CLR, lw=1.3, alpha=0.85, zorder=2,
+                 label="코스피 종합지수(우축)")
+        ax2.scatter([ks.index[-1]], [ks.iloc[-1]], color=KOSPI_CLR, s=28, zorder=3)
+        ax2.annotate(f"{ks.iloc[-1]:,.0f}", (ks.index[-1], ks.iloc[-1]),
+                     textcoords="offset points", xytext=(5, 2), ha="left",
+                     color=KOSPI_CLR, fontsize=8.5, fontweight="bold")
+        ax2.set_ylabel("코스피 종합지수", color=KOSPI_CLR, fontsize=9)
+        ax2.tick_params(axis="y", colors=KOSPI_CLR, labelsize=8)
+        for sp in ax2.spines.values():
+            sp.set_color(GRID)
+        # 순환변동치(ax)를 코스피(ax2) 위로 — 배경 투명 처리
+        ax.set_zorder(ax2.get_zorder() + 1)
+        ax.patch.set_visible(False)
+    ax.plot(s.index, s.values, color=GREEN, lw=1.6, zorder=5, label="선행지수 순환변동치(좌축)")
     m, sd = float(s.mean()), float(s.std())        # 역대 평균·표준편차
     ax.axhline(100, color=MUTED, lw=1, ls="--")
     for k, cc in ((1, AMBER), (2, RED)):           # +1σ·+2σ 밴드
@@ -154,12 +172,17 @@ def chart_cycle(cr: I.CycleResult) -> str:
         ax.annotate(f"정점 유력\n({pk:%Y-%m})", (pk, s.loc[pk]),
                     textcoords="offset points", xytext=(6, 6), ha="left",
                     color=RED, fontsize=8, fontweight="bold")
-    ax.set_title("② 선행지수 순환변동치 (평균±σ 밴드 · 우측 점선=미래 전망)", fontsize=12, color=INK, fontweight="bold", loc="left")
+    ax.set_title("② 선행지수 순환변동치 × 코스피 종합지수", fontsize=12, color=INK, fontweight="bold", loc="left")
     ax.grid(True, color=GRID, lw=0.6)
     ax.xaxis.set_major_locator(mdates.YearLocator(2))
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     for sp in ax.spines.values():
         sp.set_color(GRID)
+    if ax2 is not None:
+        h1, l1 = ax.get_legend_handles_labels()
+        h2, l2 = ax2.get_legend_handles_labels()
+        ax.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=8,
+                  framealpha=0.85, edgecolor=GRID)
     return _b64(fig)
 
 
@@ -172,6 +195,10 @@ def chart_matrix(mx: I.MatrixResult) -> str:
     xlim = (min(-1.5, h["z"].min() - 0.5), max(3.0, h["z"].max() + 0.5))
     ylim_abs = max(5.0, abs(h["slope"]).max() * 1.2)
     ax.set_xlim(*xlim); ax.set_ylim(-ylim_abs, ylim_abs)
+    # 정점권/저점권 중립밴드(경기 모멘텀 횡보 구간)
+    ax.axhspan(-C.CYCLE_FLAT_BAND, C.CYCLE_FLAT_BAND, color=MUTED, alpha=0.08, zorder=0)
+    ax.text(xlim[0] + 0.1, 0, " 정점권/저점권(횡보)", ha="left", va="center",
+            color=MUTED, fontsize=7.5, style="italic")
     # 분면 라벨
     ax.text(xlim[1] - 0.1, ylim_abs * 0.9, "과열·확장\n[위험]", ha="right", va="top", color=RED, fontsize=9, fontweight="bold")
     ax.text(xlim[1] - 0.1, -ylim_abs * 0.9, "과열해소·둔화\n[경계]", ha="right", va="bottom", color=AMBER, fontsize=9, fontweight="bold")
@@ -264,6 +291,29 @@ def _export_table_html(exports: dict) -> str:
 # ─────────────────────────────────────────────────────────────────
 # HTML
 # ─────────────────────────────────────────────────────────────────
+def _cycle_tail(cr) -> str:
+    """국면별 안내 문구 꼬리말. 최근 1년 고점/저점을 동적으로 참조."""
+    CY = cr.latest
+    if CY["peak_flag"]:
+        return f"이며 <b>{CY['consec_down']}개월 연속 하락 → 정점(peak) 통과 유력</b>입니다."
+    if CY["trough_flag"]:
+        return f"이며 {CY['consec_up']}개월 연속 상승으로 바닥 탈출이 진행 중입니다."
+    sr = cr.series.tail(13)                       # 최근 약 1년
+    hi_i, hi_v = sr.idxmax(), float(sr.max())
+    lo_i, lo_v = sr.idxmin(), float(sr.min())
+    ph = CY["phase"]
+    if ph == "정점권":
+        return f"으로, {hi_i:%Y-%m} 고점({hi_v:.1f}) 부근에서 횡보 중입니다(둔화 초기)."
+    if ph == "저점권":
+        return f"으로, {lo_i:%Y-%m} 저점({lo_v:.1f}) 부근에서 횡보 중입니다(회복 초기)."
+    if ph == "둔화":
+        return f"로, {hi_i:%Y-%m} 고점({hi_v:.1f}) 대비 모멘텀이 꺾이고 있습니다."
+    if ph == "수축":
+        return "으로, 기준선 아래에서 하락이 이어집니다."
+    # 확장·회복 등
+    return f"으로, {CY['phase_desc']}."
+
+
 def build_html(rr, cr, mx, imgs: dict, m2_latest_date, exports: dict | None = None) -> str:
     L = rr.latest
     CY = cr.latest
@@ -276,11 +326,7 @@ def build_html(rr, cr, mx, imgs: dict, m2_latest_date, exports: dict | None = No
         f"10월 급락을 반영한 추정은 <b>{L['est_ratio']:.1f}%</b> — "
         f"장기평균({rr.mean:.1f}%) 대비 추세보정 <b>{zd_txt}</b> "
         f"(역사적 상위 {100 - L['percentile']:.0f}%)로 {L['emoji']} <b>{L['label']}</b>. "
-        f"경기 선행 사이클은 <b>{CY['phase']}</b> 국면"
-        + (f"이며 <b>{CY['consec_down']}개월 연속 하락 → 정점(peak) 통과 유력</b>입니다."
-           if CY["peak_flag"] else
-           f"이며 {CY['consec_up']}개월 연속 상승으로 바닥 탈출이 진행 중입니다." if CY["trough_flag"]
-           else f"로, 7월 고점({CY['value']:.1f} 부근) 뒤 모멘텀 둔화가 관찰됩니다.")
+        f"경기 선행 사이클은 <b>{CY['phase']}</b> 국면" + _cycle_tail(cr)
     )
     today = dt.date.today().strftime("%Y-%m-%d")
 
@@ -361,7 +407,8 @@ border-radius:12px;overflow:hidden;font-size:14px;margin-bottom:8px}}
 <div class="note">
 <b>데이터 출처</b> · M2(광의통화 평잔·원계열): 한국은행 ECOS 161Y006 — 최신 {m2_latest_date:%Y-%m}.
 코스피 시가총액: KRX/marcap(일별 전종목 합산, 월말) — 최신 {L['est_cap_date']:%Y-%m-%d}.
-선행지수 순환변동치: 한국은행 ECOS 901Y067 — 최신 {CY['date']:%Y-%m}.<br>
+선행지수 순환변동치: 한국은행 ECOS 901Y067 — 최신 {CY['date']:%Y-%m}.
+코스피 종합지수(월말 종가): 한국은행 ECOS 901Y014.<br>
 <b>유의</b> · ① M2·순환변동치는 월간이며 1~2개월 시차·사후개정이 있습니다(확정값 아님).
 ② M2 분모가 꾸준히 커져 비율의 장기평균선 자체가 우상향하므로, 단순 "평균회귀" 단정은 위험합니다 →
 '추세보정 Z'(5년 롤링 기준)를 함께 보세요. ③ 정점/저점은 사후에만 확정됩니다
@@ -379,6 +426,11 @@ def generate_html() -> str:
     m2 = F.fetch_m2()
     cci = F.fetch_leading_cycle()
     cap = F.fetch_kospi_marketcap()
+    try:
+        kospi = F.fetch_kospi_index()
+    except Exception as e:  # noqa: BLE001
+        print(f"  [경고] 코스피 종합지수 수집 실패 — 오버레이 생략: {e}")
+        kospi = None
     print("지표 계산 중…")
     rr = I.compute_ratio_zscore(cap, m2)
     cr = I.compute_cycle_phase(cci)
@@ -391,7 +443,7 @@ def generate_html() -> str:
         exports = {n: {"exp": pd.Series(dtype=float), "yoy": pd.Series(dtype=float)}
                    for n in C.EXPORT_ITEMS}
     print("차트 생성 중…")
-    imgs = {"ratio": chart_ratio(rr), "cycle": chart_cycle(cr), "matrix": chart_matrix(mx)}
+    imgs = {"ratio": chart_ratio(rr), "cycle": chart_cycle(cr, kospi), "matrix": chart_matrix(mx)}
     if any(not exports[n]["exp"].empty for n in exports):
         imgs["exports"] = chart_exports(exports)
     html = build_html(rr, cr, mx, imgs, m2.index[-1], exports)
@@ -408,11 +460,7 @@ def main():
     html = generate_html()
     out = C.OUT_DIR / "macro_dashboard.html"
     out.write_text(html, encoding="utf-8")
-    print(f"완료 → {out}")
-    # 콘솔 요약
-    print(f"\n[밸류] 시총/M2 {rr.latest['ratio']:.1f}%  Z {rr.latest['z']:+.2f}σ  {rr.latest['emoji']} {rr.latest['label']}")
-    print(f"[사이클] 순환변동치 {cr.latest['value']:.1f}  국면 {cr.latest['phase']}  (연속하락 {cr.latest['consec_down']}개월)")
-    print(f"[종합] {mx.quadrant} — {mx.desc}")
+    print(f"완료 → {out}")  # 상세 요약은 generate_html() 내부에서 이미 출력됨
     return out
 
 

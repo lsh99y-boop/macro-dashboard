@@ -87,7 +87,22 @@ PHASES = {
     ("down", "above"): ("둔화", "경기 둔화 — 고점권에서 꺾임"),
     ("down", "below"): ("수축", "경기 수축 — 기준선 아래 하락"),
     ("up", "below"): ("회복", "경기 회복 — 바닥에서 반등"),
+    # 중립밴드(|3개월변화| < CYCLE_FLAT_BAND): 고점/바닥 횡보 → 성급한 둔화/회복 보류
+    ("flat", "above"): ("정점권", "경기 정점권 — 고점 횡보(둔화 초기)"),
+    ("flat", "below"): ("저점권", "경기 저점권 — 바닥 횡보(회복 초기)"),
 }
+
+
+def _phase_of(val: float, sl: float) -> tuple[str, str]:
+    """순환변동치 값·3개월변화 → (국면명, 설명). 0 근처 모멘텀은 정점권/저점권."""
+    if pd.isna(sl):
+        return ("", "")
+    if abs(sl) < C.CYCLE_FLAT_BAND:
+        d = "flat"
+    else:
+        d = "up" if sl >= 0 else "down"
+    pos = "above" if val >= 100 else "below"
+    return PHASES[(d, pos)]
 
 
 @dataclass
@@ -104,13 +119,7 @@ def compute_cycle_phase(cci: pd.Series) -> CycleResult:
     slope3 = (s - s.shift(3)).rename("3개월변화")
 
     def _label(idx) -> str:
-        val = s.loc[idx]
-        sl = slope3.loc[idx]
-        if pd.isna(sl):
-            return ""
-        d = "up" if sl >= 0 else "down"
-        pos = "above" if val >= 100 else "below"
-        return PHASES[(d, pos)][0]
+        return _phase_of(s.loc[idx], slope3.loc[idx])[0]
 
     phase = pd.Series({idx: _label(idx) for idx in s.index}, name="국면")
 
@@ -138,8 +147,7 @@ def compute_cycle_phase(cci: pd.Series) -> CycleResult:
         "value": float(s.iloc[-1]),
         "slope3": float(slope3.iloc[-1]),
         "phase": phase.iloc[-1],
-        "phase_desc": PHASES[("up" if slope3.iloc[-1] >= 0 else "down",
-                              "above" if s.iloc[-1] >= 100 else "below")][1],
+        "phase_desc": _phase_of(float(s.iloc[-1]), float(slope3.iloc[-1]))[1],
         "consec_down": consec_down,
         "consec_up": consec_up,
         "peak_flag": peak_flag,
@@ -158,6 +166,9 @@ QUADRANTS = {
     ("hot", "down"): ("과열해소·둔화", "⚠️ 과열 해소 중 + 경기 꺾임 — 경계/하락 구간"),
     ("cool", "down"):("정상·수축", "🧊 밸류 정상 + 경기 수축 — 침체/바닥 탐색"),
     ("cool", "up"):  ("정상·회복", "🌱 밸류 정상 + 경기 반등 — 매수 우호"),
+    # 경기 모멘텀 중립밴드(정점권/저점권 횡보)
+    ("hot", "flat"): ("과열·정점권", "🔥 밸류 과열 + 경기 정점권 — 고점 횡보, 꺾임 주의"),
+    ("cool", "flat"):("정상·횡보", "⏸ 밸류 정상 + 경기 횡보 — 방향 대기"),
 }
 
 
@@ -181,6 +192,9 @@ def compute_matrix(ratio_res: RatioResult, cycle_res: CycleResult,
     cur_z = float(hist["z"].iloc[-1])
     cur_sl = float(hist["slope"].iloc[-1])
     x = "hot" if cur_z >= hot_threshold else "cool"
-    y = "up" if cur_sl >= 0 else "down"
+    if abs(cur_sl) < C.CYCLE_FLAT_BAND:
+        y = "flat"
+    else:
+        y = "up" if cur_sl >= 0 else "down"
     name, desc = QUADRANTS[(x, y)]
     return MatrixResult(cur_z, cur_sl, name, desc, hist)
