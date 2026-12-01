@@ -1,7 +1,7 @@
 // 매크로 대시보드 서비스워커
 // 대시보드(HTML)는 '네트워크 우선' → 항상 최신, 오프라인일 때만 캐시.
 // 정적 자산(아이콘·매니페스트)은 '캐시 우선 + 백그라운드 갱신'.
-const CACHE = 'macro-dashboard-v2';
+const CACHE = 'macro-dashboard-v3';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
