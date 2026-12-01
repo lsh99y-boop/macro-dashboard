@@ -76,9 +76,13 @@ def fetch_kospi_index() -> pd.Series:
                 {pd.to_datetime(r["TIME"]): float(r["DATA_VALUE"])
                  for r in block["row"] if r.get("DATA_VALUE") not in (None, "")}
             ).sort_index()
-            for idx, val in d.resample("ME").last().items():   # 최신 월말값 보강/추가
-                s.loc[idx] = val
-            s = s.sort_index()
+            me = d.resample("ME").last()
+            # 진행 중인 달은 월말(예: 12/31)이 아니라 실제 최신 거래일 날짜로 표기
+            if me.index[-1] != d.index[-1]:
+                me.index = list(me.index[:-1]) + [d.index[-1]]
+            # 이미 월말 라벨로 들어간 같은 달 값은 제거 후 보강
+            s = s[~s.index.to_period("M").isin(me.index.to_period("M"))]
+            s = pd.concat([s, me]).sort_index()
     except Exception as e:  # noqa: BLE001
         print(f"  [코스피] 일별 최신 보강 실패 — 월별만 사용: {e}")
     return s.rename("코스피종합지수")

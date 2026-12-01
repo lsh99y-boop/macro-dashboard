@@ -126,11 +126,13 @@ def chart_cycle(cr: I.CycleResult, kospi=None) -> str:
     ax2 = None
     if kospi is not None and len(kospi.dropna()):
         ax2 = ax.twinx()
-        ks = kospi.loc[(kospi.index >= s.index[0]) & (kospi.index <= s.index[-1])].dropna()
+        # 시작만 맞추고 끝은 자르지 않음 — 코스피는 순환변동치보다 최신(일별 보강)이라
+        # 상한을 순환변동치 최신월로 자르면 최신 종가가 빠진다.
+        ks = kospi.loc[kospi.index >= s.index[0]].dropna()
         ax2.plot(ks.index, ks.values, color=KOSPI_CLR, lw=1.3, alpha=0.85, zorder=2,
                  label="코스피 종합지수(우축)")
         ax2.scatter([ks.index[-1]], [ks.iloc[-1]], color=KOSPI_CLR, s=28, zorder=3)
-        ax2.annotate(f"{ks.iloc[-1]:,.0f}", (ks.index[-1], ks.iloc[-1]),
+        ax2.annotate(f"{ks.iloc[-1]:,.0f} ({ks.index[-1]:%m/%d})", (ks.index[-1], ks.iloc[-1]),
                      textcoords="offset points", xytext=(5, 2), ha="left",
                      color=KOSPI_CLR, fontsize=8.5, fontweight="bold")
         ax2.set_ylabel("코스피 종합지수", color=KOSPI_CLR, fontsize=9)
@@ -314,8 +316,7 @@ def _cycle_tail(cr) -> str:
     return f"으로, {CY['phase_desc']}."
 
 
-def build_html(rr, cr, mx, imgs: dict, m2_latest_date, exports: dict | None = None,
-               kospi=None) -> str:
+def build_html(rr, cr, mx, imgs: dict, m2_latest_date, exports: dict | None = None) -> str:
     L = rr.latest
     CY = cr.latest
     zd = L["z_detrended"]
@@ -330,11 +331,6 @@ def build_html(rr, cr, mx, imgs: dict, m2_latest_date, exports: dict | None = No
         f"경기 선행 사이클은 <b>{CY['phase']}</b> 국면" + _cycle_tail(cr)
     )
     today = dt.date.today().strftime("%Y-%m-%d")
-    kospi_cap = ""
-    if kospi is not None and len(kospi.dropna()):
-        kk = kospi.dropna()
-        kospi_cap = (f'<div class="xtcap">② 코스피 종합지수 최신 '
-                     f'<b>{kk.iloc[-1]:,.0f}</b> ({kk.index[-1]:%Y-%m-%d} 종가)</div>')
 
     def card(emoji, label, big, sub, color):
         return f"""<div class="card"><div class="ce" style="color:{color}">{emoji}</div>
@@ -408,7 +404,6 @@ border-radius:12px;overflow:hidden;font-size:14px;margin-bottom:8px}}
 <div class="cards">{cards}</div>
 <div class="chart"><img src="data:image/png;base64,{imgs['ratio']}"></div>
 <div class="chart"><img src="data:image/png;base64,{imgs['cycle']}"></div>
-{kospi_cap}
 <div class="chart"><img src="data:image/png;base64,{imgs['matrix']}"></div>
 {export_section}
 <div class="note">
@@ -453,7 +448,7 @@ def generate_html() -> str:
     imgs = {"ratio": chart_ratio(rr), "cycle": chart_cycle(cr, kospi), "matrix": chart_matrix(mx)}
     if any(not exports[n]["exp"].empty for n in exports):
         imgs["exports"] = chart_exports(exports)
-    html = build_html(rr, cr, mx, imgs, m2.index[-1], exports, kospi)
+    html = build_html(rr, cr, mx, imgs, m2.index[-1], exports)
     # 콘솔 요약
     print(f"\n[밸류] 시총/M2 {rr.latest['ratio']:.1f}%  Z {rr.latest['z']:+.2f}σ  {rr.latest['emoji']} {rr.latest['label']}")
     print(f"[사이클] 순환변동치 {cr.latest['value']:.1f}  국면 {cr.latest['phase']}  (연속하락 {cr.latest['consec_down']}개월)")
