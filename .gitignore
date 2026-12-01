@@ -1,5 +1,7 @@
 # ECOS 인증키 (로컬). 절대 커밋 금지 — GitHub에선 Secret 사용
 .ecos_key
+# data.go.kr(관세청 수출입) 인증키 (로컬). 절대 커밋 금지 — GitHub에선 Secret 사용
+.data_key
 
 # 가상환경 / 빌드 산출물
 .venv/

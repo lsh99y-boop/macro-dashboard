@@ -3,3 +3,4 @@ pandas==2.2.3
 requests
 pyarrow
 matplotlib
+pypdf        # 산자부 수출입동향 보도자료 PDF 파싱(품목별 수출)

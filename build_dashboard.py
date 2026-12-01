@@ -26,6 +26,7 @@ import pandas as pd
 import config as C
 import macro_fetch as F
 import macro_indicators as I
+import export_motir as EM
 
 # ─── 한글 폰트 ─────────────────────────────────────────────────────
 # 실제 설치된 폰트 중에서 선택 (리눅스 CI는 나눔/Noto, 윈도우는 맑은 고딕).
@@ -191,10 +192,79 @@ def chart_matrix(mx: I.MatrixResult) -> str:
     return _b64(fig)
 
 
+def chart_exports(exports: dict) -> str:
+    """6개 품목 월별 수출액(억$) 소형 다중 차트(3행×2열). 최근 EXPORT_MONTHS개월."""
+    names = [n for n in C.EXPORT_ITEMS if not exports[n]["exp"].empty]
+    rows = (len(names) + 1) // 2
+    fig, axes = plt.subplots(rows, 2, figsize=(9.2, 2.45 * rows))
+    axes = np.array(axes).flatten()
+    N = C.EXPORT_MONTHS
+    for ax, name in zip(axes, names):
+        s = exports[name]["exp"].iloc[-N:]
+        yoy = exports[name]["yoy"]
+        color = C.EXPORT_ITEMS[name]["color"]
+        x = range(len(s))
+        bars = ax.bar(x, s.values, color=color, alpha=0.45, width=0.82)
+        bars[-1].set_alpha(1.0)
+        last = s.iloc[-1]
+        mom = (s.iloc[-1] / s.iloc[-2] - 1) * 100 if len(s) >= 2 else float("nan")
+        yv = float(yoy.iloc[-1]) if not yoy.empty else float("nan")
+        ax.set_title(f"{name}  {s.index[-1]:%y.%m}  {last:,.0f}억$",
+                     fontsize=11, color=INK, fontweight="bold", loc="left")
+        def _c(v):
+            return GREEN if (v == v and v >= 0) else RED
+        txt = f"전월 {mom:+.1f}%\n전년 {yv:+.0f}%"
+        ax.text(0.03, 0.95, txt, transform=ax.transAxes, fontsize=9, va="top", linespacing=1.4,
+                color=INK, bbox=dict(boxstyle="round,pad=0.3", fc="white", ec=GRID, alpha=0.85))
+        ticks = sorted({0, len(s) // 2, len(s) - 1})
+        ax.set_xticks(list(ticks))
+        ax.set_xticklabels([s.index[t].strftime("%y.%m") for t in ticks], fontsize=8, color=MUTED)
+        ax.tick_params(length=0)
+        ax.grid(True, axis="y", color=GRID, lw=0.5)
+        for sp in ax.spines.values():
+            sp.set_color(GRID)
+        ax.margins(x=0.02)
+    for ax in axes[len(names):]:
+        ax.axis("off")
+    fig.tight_layout(pad=1.0)
+    return _b64(fig)
+
+
+def _export_table_html(exports: dict) -> str:
+    """품목별 최신월 수출액·전월대비·전년동월대비 요약표."""
+    latest = None
+    body = ""
+    for name in C.EXPORT_ITEMS:
+        s = exports[name]["exp"]
+        yoy = exports[name]["yoy"]
+        if s.empty:
+            continue
+        latest = s.index[-1]
+        last = s.iloc[-1]
+        mom = (s.iloc[-1] / s.iloc[-2] - 1) * 100 if len(s) >= 2 else float("nan")
+        yv = float(yoy.iloc[-1]) if not yoy.empty else float("nan")
+        cm = GREEN if (mom == mom and mom >= 0) else RED
+        cy = GREEN if (yv == yv and yv >= 0) else RED
+        dot = C.EXPORT_ITEMS[name]["color"]
+        body += (
+            f"<tr><td><span class='dot' style='background:{dot}'></span>{name}</td>"
+            f"<td class='num'>{last:,.0f}</td>"
+            f"<td class='num' style='color:{cm}'>{mom:+.1f}%</td>"
+            f"<td class='num' style='color:{cy}'>{yv:+.0f}%</td></tr>"
+        )
+    cap = f"{latest:%Y-%m}" if latest is not None else "—"
+    return (
+        f"<table class='xt'><thead><tr><th>품목</th><th class='num'>수출(억$)</th>"
+        f"<th class='num'>전월대비</th><th class='num'>전년동월</th></tr></thead>"
+        f"<tbody>{body}</tbody></table>"
+        f"<div class='xtcap'>기준월 {cap} · 산업통상부 '수출입 동향' 발표치(전년동월=공식 증감률)</div>"
+    )
+
+
 # ─────────────────────────────────────────────────────────────────
 # HTML
 # ─────────────────────────────────────────────────────────────────
-def build_html(rr, cr, mx, imgs: dict, m2_latest_date) -> str:
+def build_html(rr, cr, mx, imgs: dict, m2_latest_date, exports: dict | None = None) -> str:
     L = rr.latest
     CY = cr.latest
     zd = L["z_detrended"]
@@ -230,6 +300,23 @@ def build_html(rr, cr, mx, imgs: dict, m2_latest_date) -> str:
                f"순환변동치 {CY['value']:.1f} · 종합 {mx.quadrant}", BLUE)
     )
 
+    # 산자부 품목별 수출 섹션 (데이터 있을 때만)
+    export_section = ""
+    if exports and imgs.get("exports"):
+        export_section = (
+            "<h2 class=\"sec\">🚢 품목별 수출 동향 <span>· 산업통상부 수출입동향</span></h2>"
+            f"<div class=\"chart\"><img src=\"data:image/png;base64,{imgs['exports']}\"></div>"
+            + _export_table_html(exports)
+            + "<div class=\"note\">"
+            "<b>데이터 출처</b> · 산업통상부(산자부) 월간 '수출입 동향' 보도자료의 "
+            "「20대 주요품목별 수출액(억 달러)·증감률(%)」 표(첨부 PDF)를 수집. "
+            "<b>전년동월대비(%)는 산자부 공식 발표치</b>, 전월대비(%)는 월 수출액으로 계산. "
+            "수출액은 억달러(FOB) 반올림값입니다.<br>"
+            "<b>유의</b> · 산자부 잠정치는 매월 1일경 발표되며 이후 관세청 확정치로 소폭 정정될 수 있습니다. "
+            "이차전지·선박 등 소규모 품목은 반올림으로 전월대비가 거칠게 보일 수 있습니다."
+            "</div>"
+        )
+
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>매크로 밸류·사이클 대시보드</title>
@@ -251,6 +338,16 @@ border-radius:10px;padding:16px 18px;margin-bottom:22px;font-size:15px}}
 .note{{font-size:12px;color:var(--muted);background:#fff;border:1px dashed var(--grid);
 border-radius:10px;padding:14px 16px;margin-top:8px}}
 .note b{{color:var(--ink)}}
+h2.sec{{font-size:18px;margin:30px 0 12px}} h2.sec span{{color:var(--muted);font-size:13px;font-weight:400}}
+.xt{{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--grid);
+border-radius:12px;overflow:hidden;font-size:14px;margin-bottom:8px}}
+.xt th,.xt td{{padding:10px 12px;border-bottom:1px solid var(--grid);text-align:left}}
+.xt thead th{{background:#f1f3f8;color:var(--muted);font-size:12px;font-weight:600}}
+.xt tbody tr:last-child td{{border-bottom:none}}
+.xt .num{{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}}
+.xt thead .num{{font-weight:600}}
+.dot{{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:middle}}
+.xtcap{{font-size:11px;color:var(--muted);margin:2px 2px 18px}}
 @media(max-width:760px){{.cards{{grid-template-columns:repeat(2,1fr)}}.two{{grid-template-columns:1fr}}}}
 </style></head><body><div class="wrap">
 <h1>📊 매크로 밸류 · 사이클 대시보드</h1>
@@ -260,6 +357,7 @@ border-radius:10px;padding:14px 16px;margin-top:8px}}
 <div class="chart"><img src="data:image/png;base64,{imgs['ratio']}"></div>
 <div class="chart"><img src="data:image/png;base64,{imgs['cycle']}"></div>
 <div class="chart"><img src="data:image/png;base64,{imgs['matrix']}"></div>
+{export_section}
 <div class="note">
 <b>데이터 출처</b> · M2(광의통화 평잔·원계열): 한국은행 ECOS 161Y006 — 최신 {m2_latest_date:%Y-%m}.
 코스피 시가총액: KRX/marcap(일별 전종목 합산, 월말) — 최신 {L['est_cap_date']:%Y-%m-%d}.
@@ -285,9 +383,18 @@ def generate_html() -> str:
     rr = I.compute_ratio_zscore(cap, m2)
     cr = I.compute_cycle_phase(cci)
     mx = I.compute_matrix(rr, cr)
+    print("산자부 수출 동향 수집 중…")
+    try:
+        exports = EM.fetch_exports()
+    except Exception as e:  # noqa: BLE001
+        print(f"  [경고] 수출 동향 수집 실패 — 섹션 생략: {e}")
+        exports = {n: {"exp": pd.Series(dtype=float), "yoy": pd.Series(dtype=float)}
+                   for n in C.EXPORT_ITEMS}
     print("차트 생성 중…")
     imgs = {"ratio": chart_ratio(rr), "cycle": chart_cycle(cr), "matrix": chart_matrix(mx)}
-    html = build_html(rr, cr, mx, imgs, m2.index[-1])
+    if any(not exports[n]["exp"].empty for n in exports):
+        imgs["exports"] = chart_exports(exports)
+    html = build_html(rr, cr, mx, imgs, m2.index[-1], exports)
     # 콘솔 요약
     print(f"\n[밸류] 시총/M2 {rr.latest['ratio']:.1f}%  Z {rr.latest['z']:+.2f}σ  {rr.latest['emoji']} {rr.latest['label']}")
     print(f"[사이클] 순환변동치 {cr.latest['value']:.1f}  국면 {cr.latest['phase']}  (연속하락 {cr.latest['consec_down']}개월)")
