@@ -56,35 +56,66 @@ def fetch_coincident_cycle() -> pd.Series:
     return _ecos_monthly(C.COIN_STAT, C.COIN_ITEM).rename("동행지수순환변동치")
 
 
+def _kospi_daily_ecos() -> pd.Series:
+    """ECOS 일별 KOSPI지수(802Y001/0001000) 최근 120일. 보통 T-1까지 공개."""
+    start = (dt.date.today() - dt.timedelta(days=120)).strftime("%Y%m%d")
+    end = dt.date.today().strftime("%Y%m%d")
+    url = (
+        f"https://ecos.bok.or.kr/api/StatisticSearch/{C.ECOS_KEY}"
+        f"/json/kr/1/400/{C.KOSPI_DAILY_STAT}/D/{start}/{end}/{C.KOSPI_DAILY_ITEM}"
+    )
+    block = _SESSION.get(url, timeout=30).json().get("StatisticSearch")
+    if not block:
+        return pd.Series(dtype=float)
+    return pd.Series(
+        {pd.to_datetime(r["TIME"]): float(r["DATA_VALUE"])
+         for r in block["row"] if r.get("DATA_VALUE") not in (None, "")}
+    ).sort_index()
+
+
+def _kospi_daily_naver(days: int = 20) -> pd.Series:
+    """네이버 공개 지수 API에서 코스피 일별 종가. 당일(T) 종가를 장 마감 직후 제공.
+
+    ECOS보다 하루 빠르다. 겹치는 날짜 값은 ECOS와 동일하므로 최신 1~2점만 보강용.
+    """
+    url = f"https://m.stock.naver.com/api/index/KOSPI/price?pageSize={days}&page=1"
+    rows = _SESSION.get(
+        url, headers={"Referer": "https://m.stock.naver.com/"}, timeout=20
+    ).json()
+    out = {}
+    for it in rows:
+        t, v = it.get("localTradedAt"), it.get("closePrice")
+        if t and v not in (None, ""):
+            out[pd.to_datetime(t)] = float(str(v).replace(",", ""))
+    return pd.Series(out).sort_index()
+
+
 def fetch_kospi_index() -> pd.Series:
     """코스피 종합주가지수(월말 종가) 월간. ECOS 901Y014/1070000.
 
-    월별 표는 1~2개월 시차가 있으므로, 일별 지수(802Y001/0001000)를 월말로
-    리샘플해 최신 월을 보강한다(겹치는 달은 동일 값이라 덮어써도 무방).
+    월별 표는 1~2개월 시차가 있어, 일별 지수로 최신 월을 보강한다. 일별은
+    ECOS(802Y001, 보통 T-1) + 네이버(당일 종가)를 합쳐 쓰며, 겹치는 날짜는
+    값이 동일하므로 네이버의 최신 날짜(당일)가 더해지는 효과만 있다.
     """
     s = _ecos_monthly(C.KOSPI_STAT, C.KOSPI_ITEM)
-    try:
-        start = (dt.date.today() - dt.timedelta(days=120)).strftime("%Y%m%d")
-        end = dt.date.today().strftime("%Y%m%d")
-        url = (
-            f"https://ecos.bok.or.kr/api/StatisticSearch/{C.ECOS_KEY}"
-            f"/json/kr/1/400/{C.KOSPI_DAILY_STAT}/D/{start}/{end}/{C.KOSPI_DAILY_ITEM}"
-        )
-        block = _SESSION.get(url, timeout=30).json().get("StatisticSearch")
-        if block:
-            d = pd.Series(
-                {pd.to_datetime(r["TIME"]): float(r["DATA_VALUE"])
-                 for r in block["row"] if r.get("DATA_VALUE") not in (None, "")}
-            ).sort_index()
-            me = d.resample("ME").last()
-            # 진행 중인 달은 월말(예: 12/31)이 아니라 실제 최신 거래일 날짜로 표기
-            if me.index[-1] != d.index[-1]:
-                me.index = list(me.index[:-1]) + [d.index[-1]]
-            # 이미 월말 라벨로 들어간 같은 달 값은 제거 후 보강
-            s = s[~s.index.to_period("M").isin(me.index.to_period("M"))]
-            s = pd.concat([s, me]).sort_index()
-    except Exception as e:  # noqa: BLE001
-        print(f"  [코스피] 일별 최신 보강 실패 — 월별만 사용: {e}")
+    daily_parts = []
+    for fn in (_kospi_daily_ecos, _kospi_daily_naver):
+        try:
+            x = fn()
+            if len(x):
+                daily_parts.append(x)
+        except Exception as e:  # noqa: BLE001
+            print(f"  [코스피] 일별 소스 실패({fn.__name__}): {e}")
+    if daily_parts:
+        d = pd.concat(daily_parts)            # 네이버가 뒤 → 겹치면 네이버값 채택
+        d = d[~d.index.duplicated(keep="last")].sort_index()
+        me = d.resample("ME").last()
+        # 진행 중인 달은 월말(예: 12/31)이 아니라 실제 최신 거래일 날짜로 표기
+        if me.index[-1] != d.index[-1]:
+            me.index = list(me.index[:-1]) + [d.index[-1]]
+        # 이미 월말 라벨로 들어간 같은 달 값은 제거 후 보강
+        s = s[~s.index.to_period("M").isin(me.index.to_period("M"))]
+        s = pd.concat([s, me]).sort_index()
     return s.rename("코스피종합지수")
 
 
