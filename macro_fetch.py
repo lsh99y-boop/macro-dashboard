@@ -77,16 +77,27 @@ def _kospi_daily_naver(days: int = 20) -> pd.Series:
     """네이버 공개 지수 API에서 코스피 일별 종가. 당일(T) 종가를 장 마감 직후 제공.
 
     ECOS보다 하루 빠르다. 겹치는 날짜 값은 ECOS와 동일하므로 최신 1~2점만 보강용.
+
+    주의: 장중(09:00~15:30 KST)에 호출하면 '오늘' 행의 closePrice가 종가가 아니라
+    '현재가'다. 장 마감(15:40 KST) 전이면 오늘 행을 버려 확정 종가만 쓴다.
     """
     url = f"https://m.stock.naver.com/api/index/KOSPI/price?pageSize={days}&page=1"
     rows = _SESSION.get(
         url, headers={"Referer": "https://m.stock.naver.com/"}, timeout=20
     ).json()
+    now_kst = dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
+    today_kst = now_kst.date()
+    closed_today = now_kst.time() >= dt.time(15, 40)   # 종가 확정 여부
     out = {}
     for it in rows:
         t, v = it.get("localTradedAt"), it.get("closePrice")
-        if t and v not in (None, ""):
-            out[pd.to_datetime(t)] = float(str(v).replace(",", ""))
+        if not t or v in (None, ""):
+            continue
+        ts = pd.to_datetime(t)
+        # 아직 장 안 끝난 '오늘' 값은 현재가라 제외 — 확정 종가만 채택
+        if ts.date() == today_kst and not closed_today:
+            continue
+        out[ts] = float(str(v).replace(",", ""))
     return pd.Series(out).sort_index()
 
 
