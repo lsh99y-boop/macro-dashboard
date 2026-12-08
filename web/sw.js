@@ -1,7 +1,7 @@
 // 매크로 대시보드 서비스워커
 // 대시보드(HTML)는 '네트워크 우선' → 항상 최신, 오프라인일 때만 캐시.
 // 정적 자산(아이콘·매니페스트)은 '캐시 우선 + 백그라운드 갱신'.
-const CACHE = 'macro-dashboard-v3';
+const CACHE = 'macro-dashboard-v4';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -25,8 +25,9 @@ self.addEventListener('fetch', (e) => {
 
   if (isDoc) {
     // 네트워크 우선: 최신 대시보드를 받아오고, 실패(오프라인)하면 캐시.
+    // no-store로 브라우저 HTTP 캐시까지 건너뛰어 항상 최신 HTML을 받는다.
     e.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then((resp) => {
           const copy = resp.clone();
           caches.open(CACHE).then((c) => c.put(req, copy));

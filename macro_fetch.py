@@ -147,28 +147,33 @@ def _marcap_year_monthly(year: int) -> pd.Series:
     return monthly
 
 
-def fetch_kospi_marketcap(force_refresh_current: bool = True) -> pd.Series:
-    """코스피 월말 시가총액(원) 월간 시계열. 연도별 집계를 캐시한다."""
-    this_year = dt.date.today().year
+def _marcap_from_cache() -> pd.Series:
+    """커밋된 연도별 marcap 캐시 csv를 이어붙인다(ECOS 실패 시 폴백)."""
     parts = []
-    for year in range(C.START_YEAR, this_year + 1):
+    for year in range(C.START_YEAR, dt.date.today().year + 1):
         cache = C.CACHE_DIR / f"marcap_kospi_{year}.csv"
-        # 과거 연도는 캐시 사용, 당해 연도는 매번 갱신
-        if cache.exists() and not (year == this_year and force_refresh_current):
-            s = pd.read_csv(cache, index_col=0, parse_dates=True).iloc[:, 0]
-        else:
-            try:
-                s = _marcap_year_monthly(year)
-                s.to_frame().to_csv(cache)
-            except Exception as e:  # noqa: BLE001
-                # 아직 없는 연도 등은 건너뜀
-                print(f"  [marcap] {year} 건너뜀: {e}")
-                continue
-        parts.append(s)
+        if cache.exists():
+            parts.append(pd.read_csv(cache, index_col=0, parse_dates=True).iloc[:, 0])
+    if not parts:
+        raise RuntimeError("marcap 캐시 없음")
     out = pd.concat(parts).sort_index()
-    out = out[~out.index.duplicated(keep="last")]
-    out.name = "KOSPI_marcap_won"
-    return out
+    return out[~out.index.duplicated(keep="last")].rename("KOSPI_marcap_won")
+
+
+def fetch_kospi_marketcap(force_refresh_current: bool = True) -> pd.Series:
+    """코스피 월말 시가총액(원) 월간. ECOS 901Y014/1040000(KOSPI_시가총액, 천원).
+
+    과거엔 FinanceData/marcap 연도별 parquet로 받았으나 2026년 파일이 404라
+    ECOS로 교체했다(겹치는 달 값 동일, 자동 월갱신, 404 없음). ECOS 조회가
+    실패할 때만 커밋된 marcap 캐시 csv로 폴백한다.
+    force_refresh_current 인자는 기존 호출부 호환용(미사용).
+    """
+    try:
+        s = _ecos_monthly(C.KOSPI_STAT, C.KOSPI_CAP_ITEM)
+        return (s * C.KOSPI_CAP_UNIT_WON).rename("KOSPI_marcap_won")
+    except Exception as e:  # noqa: BLE001
+        print(f"  [시총] ECOS 조회 실패 — marcap 캐시 폴백: {e}")
+        return _marcap_from_cache()
 
 
 if __name__ == "__main__":
